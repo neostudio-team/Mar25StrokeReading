@@ -1,20 +1,13 @@
 import { useEffect, useMemo, useState } from "react"
 import "./App.css"
 import { NativeMethods } from "./services/websocket/NativeMethods"
-import type { INcodeRange, IPageSOBP, IUSBConnectedPen, RawDot, RawStroke, StrokesBySobpDto } from "./services/websocket/IUSBConnectedPen"
+import type { IPageSOBP, IUSBConnectedPen, RawDot, RawStroke, StrokesBySobpDto } from "./services/websocket/IUSBConnectedPen"
 
 type PageEntry = {
   key: string
   sobp: IPageSOBP
   strokes: RawStroke[]
 }
-
-const DEFAULT_RANGE: INcodeRange = {
-  start: { section: 3, owner: 27, book: 1000, page: 1 },
-  end: { section: 3, owner: 27, book: 1000, page: 120 },
-}
-
-const DEFAULT_ASSIGNED_BOOK: IPageSOBP = { section: 3, owner: 27, book: 1000, page: 0 }
 
 const getDots = (stroke: RawStroke): RawDot[] => {
   const dots = stroke.dotArray ?? stroke.DotArray ?? []
@@ -26,6 +19,89 @@ const toPoint = (dot: RawDot) => {
   const y = typeof dot.y === "number" ? dot.y : dot.Y
   if (typeof x !== "number" || typeof y !== "number") return null
   return { x, y }
+}
+
+const toNumber = (value: unknown, fallback = 0) => (typeof value === "number" ? value : fallback)
+
+const toStringOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null)
+
+const triggerJsonDownload = (payload: unknown, fileName: string) => {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement("a")
+  anchor.href = url
+  anchor.download = fileName
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+type NeoStudioStroke = {
+  id: string
+  color: string
+  startTime: number
+  endTime: number
+  brushType: number
+  dotCount: number
+  points: Array<{ x: number; y: number; f: number; dt: number }>
+  dots: string
+}
+
+const normalizeStroke = (stroke: RawStroke, strokeIndex: number, pageKey: string): NeoStudioStroke => {
+  const dotArray = getDots(stroke)
+  const strokeRecord = stroke as Record<string, unknown>
+  const points = dotArray
+    .map((dot, dotIndex) => {
+      const basePoint = toPoint(dot)
+      if (!basePoint) return null
+      const record = dot as Record<string, unknown>
+      const time = typeof record.time === "number" ? record.time : typeof record.Time === "number" ? record.Time : null
+      const prevRecord = dotIndex > 0 ? (dotArray[dotIndex - 1] as Record<string, unknown>) : null
+      const prevTime = prevRecord && typeof prevRecord.time === "number"
+        ? prevRecord.time
+        : prevRecord && typeof prevRecord.Time === "number"
+          ? prevRecord.Time
+          : null
+      const fallbackDt = dotIndex === 0 || time == null || prevTime == null ? 0 : Math.max(0, time - prevTime)
+      return {
+        x: basePoint.x,
+        y: basePoint.y,
+        f: typeof record.f === "number" ? record.f : typeof record.F === "number" ? record.F : 0,
+        dt: typeof record.deltaTime === "number"
+          ? record.deltaTime
+          : typeof record.DeltaTime === "number"
+            ? record.DeltaTime
+            : fallbackDt,
+      }
+    })
+    .filter((point): point is { x: number; y: number; f: number; dt: number } => Boolean(point))
+
+  const firstDotRecord = dotArray[0] as Record<string, unknown> | undefined
+  const lastDotRecord = dotArray[dotArray.length - 1] as Record<string, unknown> | undefined
+  const firstDotTime = firstDotRecord && typeof firstDotRecord.time === "number"
+    ? firstDotRecord.time
+    : firstDotRecord && typeof firstDotRecord.Time === "number"
+      ? firstDotRecord.Time
+      : 0
+  const lastDotTime = lastDotRecord && typeof lastDotRecord.time === "number"
+    ? lastDotRecord.time
+    : lastDotRecord && typeof lastDotRecord.Time === "number"
+      ? lastDotRecord.Time
+      : firstDotTime
+
+  return {
+    id: typeof strokeRecord.id === "string"
+      ? strokeRecord.id
+      : typeof strokeRecord.key === "string"
+        ? strokeRecord.key
+        : `${pageKey}-stroke-${strokeIndex}`,
+    color: typeof strokeRecord.color === "string" ? strokeRecord.color : "#000000",
+    startTime: toNumber(strokeRecord.startTime, firstDotTime),
+    endTime: toNumber(strokeRecord.endTime, lastDotTime),
+    brushType: toNumber(strokeRecord.brushType, 0),
+    dotCount: toNumber(strokeRecord.dotCount, points.length),
+    points,
+    dots: typeof strokeRecord.dots === "string" ? strokeRecord.dots : "",
+  }
 }
 
 const buildPageEntries = (items: StrokesBySobpDto[]): PageEntry[] => {
@@ -107,10 +183,65 @@ function App() {
   const [pages, setPages] = useState<PageEntry[]>([])
   const [currentPageIndex, setCurrentPageIndex] = useState(0)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [range, setRange] = useState<INcodeRange>(DEFAULT_RANGE)
-  const [assignedBook, setAssignedBook] = useState<IPageSOBP>(DEFAULT_ASSIGNED_BOOK)
+  const [isNeoStudioWantedOn, setIsNeoStudioWantedOn] = useState(false)
+  const [isNeoStudioRunning, setIsNeoStudioRunning] = useState<boolean | null>(null)
 
   const currentPage = pages[currentPageIndex] ?? null
+  const launchUrl = "StrokeReaderDemoApp://"
+
+  const checkNeoStudioRunning = async (timeoutMs = 2000): Promise<boolean> => {
+    const version = await Promise.race([
+      (async () => {
+        try {
+          const value = await NativeMethods.GetAutomationVersion()
+          return typeof value === "string" && value.length > 0 ? value : null
+        } catch {
+          return null
+        }
+      })(),
+      new Promise<null>(resolve => {
+        window.setTimeout(() => resolve(null), timeoutMs)
+      }),
+    ])
+
+    return version !== null
+  }
+
+  const fireDeepLink = () => {
+    try {
+      const anchor = document.createElement("a")
+      anchor.href = launchUrl
+      anchor.style.display = "none"
+      document.body.appendChild(anchor)
+      anchor.click()
+      document.body.removeChild(anchor)
+    } catch (error) {
+      console.error("딥링크 실행 실패", error)
+    }
+  }
+
+  const handleToggleNeoStudio = async (nextOn: boolean) => {
+    if (nextOn) {
+      const shouldLaunch = window.confirm("윈도우즈 앱(StrokeReaderDemoApp)을 실행할까요?")
+      if (!shouldLaunch) return
+      setIsNeoStudioWantedOn(true)
+      fireDeepLink()
+      const running = await checkNeoStudioRunning(2500)
+      setIsNeoStudioRunning(running)
+      return
+    }
+
+    const shouldExit = window.confirm("윈도우즈 앱(StrokeReaderDemoApp)을 종료할까요?")
+    if (!shouldExit) return
+
+    try {
+      await NativeMethods.Exit()
+    } catch (error) {
+      console.error("NeoStudio 종료 요청 실패", error)
+    } finally {
+      setIsNeoStudioWantedOn(false)
+    }
+  }
 
   useEffect(() => {
     let mounted = true
@@ -133,6 +264,25 @@ function App() {
     return () => {
       mounted = false
       void NativeMethods.StopReadingUSBConnections()
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    const check = async () => {
+      const running = await checkNeoStudioRunning(1500)
+      if (cancelled) return
+      setIsNeoStudioRunning(running)
+    }
+
+    void check()
+    const timerId = window.setInterval(() => {
+      void check()
+    }, 3000)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(timerId)
     }
   }, [])
 
@@ -173,20 +323,56 @@ function App() {
   const exportCurrentPageJson = () => {
     if (!currentPage || !selectedPen) return
 
-    const exportPayload = {
-      selectedPen,
-      range,
-      assignedBook,
-      page: currentPage,
-      exportedAt: new Date().toISOString(),
+    const normalizedStrokes = currentPage.strokes.map((stroke, index) => normalizeStroke(stroke, index, currentPage.key))
+    const firstStrokeRecord = currentPage.strokes[0] as Record<string, unknown> | undefined
+    const pageRecord = currentPage.sobp as unknown as Record<string, unknown>
+    const nid = toStringOrNull(pageRecord.noteUuid)
+      ?? toStringOrNull(firstStrokeRecord?.noteUuid)
+      ?? `${currentPage.key}_note_temp`
+    const pid = toStringOrNull(pageRecord.pageUuid)
+      ?? toStringOrNull(firstStrokeRecord?.pageUuid)
+      ?? `${currentPage.key}_page_temp`
+
+    const basePage = {
+      section: currentPage.sobp.section,
+      owner: currentPage.sobp.owner,
+      bookCode: currentPage.sobp.book,
+      pageNumber: currentPage.sobp.page,
+      nid,
+      pid,
     }
-    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: "application/json" })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement("a")
-    anchor.href = url
-    anchor.download = `${selectedPen.mac}_${currentPage.key}.json`
-    anchor.click()
-    URL.revokeObjectURL(url)
+
+    const rawPayload = [{
+      ...basePage,
+      strokes: normalizedStrokes.map(stroke => ({
+        id: stroke.id,
+        color: stroke.color,
+        startTime: stroke.startTime,
+        endTime: stroke.endTime,
+        brushType: stroke.brushType,
+        dotCount: stroke.dotCount,
+        points: [],
+        dots: stroke.dots,
+      })),
+    }]
+
+    const parsedPayload = [{
+      ...basePage,
+      strokes: normalizedStrokes.map(stroke => ({
+        id: stroke.id,
+        color: stroke.color,
+        startTime: stroke.startTime,
+        endTime: stroke.endTime,
+        brushType: stroke.brushType,
+        dotCount: stroke.dotCount,
+        points: stroke.points,
+        dots: stroke.dots,
+      })),
+    }]
+
+    const baseName = `${selectedPen.mac.replaceAll(":", "_")}_${currentPage.key}`
+    triggerJsonDownload(rawPayload, `${baseName}_strokes_raw.json`)
+    triggerJsonDownload(parsedPayload, `${baseName}_strokes_parsed.json`)
   }
 
   useEffect(() => {
@@ -201,38 +387,19 @@ function App() {
         <h1>Mar25 Stroke Reading</h1>
         <div className="topActions">
           <button className="button" onClick={handleReloadPens}>펜 목록 새로고침</button>
+          <label className="toggleControl">
+            <input
+              type="checkbox"
+              checked={isNeoStudioWantedOn}
+              onChange={e => void handleToggleNeoStudio(e.target.checked)}
+            />
+            USB 연결용 윈도우즈 앱 ON
+          </label>
+          <span className={`runState ${isNeoStudioRunning === true ? "running" : "stopped"}`}>
+            {isNeoStudioRunning === null ? "실행 상태 확인 중..." : isNeoStudioRunning ? "윈도우즈 앱 실행 중" : "윈도우즈 앱 미실행"}
+          </span>
         </div>
       </header>
-
-      <section className="rangePanel">
-        <h2>Read 설정</h2>
-        <div className="rangeGrid">
-          <label>
-            start.page
-            <input
-              type="number"
-              value={range.start.page}
-              onChange={e => setRange(prev => ({ ...prev, start: { ...prev.start, page: Number(e.target.value) } }))}
-            />
-          </label>
-          <label>
-            end.page
-            <input
-              type="number"
-              value={range.end.page}
-              onChange={e => setRange(prev => ({ ...prev, end: { ...prev.end, page: Number(e.target.value) } }))}
-            />
-          </label>
-          <label>
-            assigned.book
-            <input
-              type="number"
-              value={assignedBook.book}
-              onChange={e => setAssignedBook(prev => ({ ...prev, book: Number(e.target.value) }))}
-            />
-          </label>
-        </div>
-      </section>
 
       <section className="content">
         <div className="leftPanel">
@@ -246,7 +413,7 @@ function App() {
                 <th>펜 ID</th>
                 <th>MAC</th>
                 <th>배터리</th>
-                <th>펌웨어</th>
+                
               </tr>
             </thead>
             <tbody>
@@ -259,7 +426,6 @@ function App() {
                   <td>{device.name || "-"}</td>
                   <td>{device.mac}</td>
                   <td>{device.batteryRemain}%</td>
-                  <td>{device.firmwareVersion}{device.newerFirmware ? " (업데이트 필요)" : ""}</td>
                 </tr>
               ))}
             </tbody>
@@ -298,7 +464,7 @@ function App() {
                   onClick={exportCurrentPageJson}
                   disabled={!currentPage}
                 >
-                  현재 페이지 Export to JSON
+                  현재 페이지 Export (raw + parsed)
                 </button>
               </div>
 

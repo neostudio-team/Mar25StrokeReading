@@ -37,6 +37,10 @@ export class NativeMethods {
     await MauiRelaySocket.instance.bridgeInvokeMethodAsync("ReloadPens")
   }
 
+  public static async Exit() {
+    await MauiRelaySocket.instance.bridgeInvokeMethodAsync("Exit")
+  }
+
   public static async ReadOfflineStrokes(
     mac: string
   ): Promise<[StrokesBySobpDto[], StrokesBySobpDto[], string[]]> {
