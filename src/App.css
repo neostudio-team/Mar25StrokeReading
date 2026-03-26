@@ -1,0 +1,173 @@
+* {
+  box-sizing: border-box;
+}
+
+.app {
+  min-height: 100vh;
+  padding: 20px;
+  font-family: "Pretendard", "Segoe UI", Arial, sans-serif;
+  color: #1e2225;
+  background: #f5f7fa;
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.topBar h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.topActions {
+  display: flex;
+  gap: 8px;
+}
+
+.rangePanel {
+  background: #fff;
+  border: 1px solid #dadfe7;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.rangePanel h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.rangeGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 220px));
+  gap: 10px;
+}
+
+.rangeGrid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: #475259;
+}
+
+.rangeGrid input {
+  border: 1px solid #dadfe7;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.content {
+  display: grid;
+  grid-template-columns: 420px 1fr;
+  gap: 12px;
+}
+
+.leftPanel,
+.rightPanel {
+  background: #fff;
+  border: 1px solid #dadfe7;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.sectionHeader h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  border-bottom: 1px solid #e8ecf2;
+  padding: 10px 8px;
+  font-size: 13px;
+  text-align: center;
+}
+
+th {
+  background: #f5f7fa;
+  font-weight: 700;
+}
+
+.leftPanel tbody tr {
+  cursor: pointer;
+}
+
+.leftPanel tbody tr:hover {
+  background: #f8fbff;
+}
+
+.selectedRow {
+  background: #eef6ff;
+}
+
+.pageActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+canvas {
+  width: 100%;
+  max-width: 880px;
+  border: 1px solid #e8ecf2;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.button {
+  border: 1px solid #dadfe7;
+  background: #fff;
+  color: #1e2225;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.button.primary {
+  background: #3880ef;
+  border-color: #3880ef;
+  color: #fff;
+}
+
+.hint {
+  margin-top: 10px;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.error {
+  margin-top: 10px;
+  color: #e31e1e;
+  font-size: 14px;
+}
+
+@media (max-width: 1200px) {
+  .content {
+    grid-template-columns: 1fr;
+  }
+}
